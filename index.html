@@ -1490,10 +1490,14 @@ window.addEventListener('drop',e=>{
 const camButton=$('camera'),video=$('preview'),handStatus=$('hand-status');
 const cameraFrame=document.createElement('canvas');
 const cameraFrameContext=cameraFrame.getContext('2d');
+const zoomedFrame=document.createElement('canvas');
+const zoomedFrameContext=zoomedFrame.getContext('2d');
 const frameSample=document.createElement('canvas');
 frameSample.width=frameSample.height=12;
 const frameSampleContext=frameSample.getContext('2d',{willReadFrequently:true});
 let lastFrameSignature=null,lastVideoProgress=0,lastResumeAttempt=0;
+const cameraViews=[1,.50,.33];
+let cameraView=0,viewChangedAt=0,viewHadHand=false;
 function showHandStatus(message,seen=false){
   if(handStatus.textContent!==message)handStatus.textContent=message;
   handStatus.dataset.seen=String(seen);
@@ -1511,7 +1515,7 @@ if(location.hostname==='yyc945-web.github.io'&&location.pathname.startsWith('/ch
 }
 let cameraRun=0,stream=null,tracker=null,active=false,loading=false;
 let scanFrame=0;
-let lastInfer=-Infinity,lastVideo=-1,lastHand=-Infinity,noHandNotice=false;
+let lastInfer=-Infinity,lastVideo=-1,lastHand=-Infinity;
 let palmBefore=null,poseBefore='',poseAt=0,fired='';
 let pinchArmed=false,pinchReleasedAt=null,pinchStartedAt=null,pinchTarget=null,pinchFrames=0;
 function resetPinch(){
@@ -1594,24 +1598,28 @@ async function startCamera(){
   }
   const run=++cameraRun;
   loading=true;cameraState('loading');
+  showHandStatus('正在等待相机授权');
   let step='camera';
   try{
     const input=await requestCamera();
     if(run!==cameraRun){input.getTracks().forEach(track=>track.stop());return;}
     stream=input;
     step='video';
+    showHandStatus('正在等待相机画面');
     await playCameraPreview(input);
     if(run!==cameraRun)return;
-    step='model';toast('正在加载手势模型');
+    step='model';
+    showHandStatus('正在加载手势模型');
     const model=await loadHandTracker(run);
     if(run!==cameraRun){model?.close();return;}
     tracker=model;
     stream.getVideoTracks()[0]?.addEventListener('ended',()=>{
       if(run===cameraRun){stopCamera();toast('摄像头已断开，可使用触屏与键鼠');}
     },{once:true});
-    active=true;loading=false;lastVideo=-1;lastInfer=-Infinity;lastHand=performance.now();noHandNotice=false;
+    active=true;loading=false;lastVideo=-1;lastInfer=-Infinity;lastHand=performance.now();
     lastFrameSignature=null;lastVideoProgress=lastHand;lastResumeAttempt=0;
-    showHandStatus('请把手放进相机画面');
+    cameraView=0;viewHadHand=false;viewChangedAt=lastHand;
+    showHandStatus('把一只手放到相机画面中央');
     cameraState('on');
     toast('手势已开启 · 将一只手放在画面中');
     scanFrame=requestAnimationFrame(scan);
@@ -1623,6 +1631,7 @@ async function startCamera(){
       error.name==='NotAllowedError'?'请在 Safari 的网站设置中允许相机，再重新开启手势':
       error.name==='NotReadableError'?'相机无法读取，请关闭占用相机的应用后重试':
       '未能打开相机，请切换到 Safari 或 Chrome 后重试';
+    showHandStatus(message);
     toast(message);
     console.info('手势启动失败',error);
   }
@@ -1630,7 +1639,7 @@ async function startCamera(){
 camButton.onclick=()=>active||loading?stopCamera():startCamera();
 function readCameraFrame(){
   if(video.readyState<2||!video.videoWidth||!video.videoHeight)return false;
-  const scale=Math.min(1,480/Math.max(video.videoWidth,video.videoHeight));
+  const scale=Math.min(1,640/Math.max(video.videoWidth,video.videoHeight));
   const width=Math.max(1,Math.round(video.videoWidth*scale));
   const height=Math.max(1,Math.round(video.videoHeight*scale));
   if(cameraFrame.width!==width||cameraFrame.height!==height){
@@ -1652,6 +1661,42 @@ function readCameraFrame(){
   lastVideo=video.currentTime;
   return fresh;
 }
+function detectCameraHand(now){
+  // Alternate views only while looking for a hand, so an acquired hand keeps its tracking history.
+  const searchDelay=viewHadHand?360:620;
+  if(now-Math.max(lastHand,viewChangedAt)>searchDelay){
+    cameraView=(cameraView+1)%cameraViews.length;
+    viewHadHand=false;
+    viewChangedAt=now;
+  }
+  const crop=cameraViews[cameraView];
+  if(crop===1){
+    const hand=tracker.detectForVideo(cameraFrame,now).landmarks[0];
+    if(hand)viewHadHand=true;
+    return hand;
+  }
+
+  const {width,height}=cameraFrame;
+  const inset=(1-crop)*.5;
+  if(zoomedFrame.width!==width||zoomedFrame.height!==height){
+    zoomedFrame.width=width;
+    zoomedFrame.height=height;
+  }
+  zoomedFrameContext.drawImage(cameraFrame,width*inset,height*inset,width*crop,height*crop,0,0,width,height);
+  const hand=tracker.detectForVideo(zoomedFrame,now).landmarks[0];
+  if(!hand)return undefined;
+  if(hand.some(point=>point.x<.045||point.x>.955||point.y<.045||point.y>.955)){
+    // The fingers have reached the edge of the closer view. Reacquire from the full frame.
+    cameraView=0;
+    viewHadHand=false;
+    viewChangedAt=now;
+    return undefined;
+  }
+  viewHadHand=true;
+  return hand.map(point=>({
+    ...point,x:inset+point.x*crop,y:inset+point.y*crop,z:point.z*crop
+  }));
+}
 function scan(now){
   if(!active)return;
   if(now-lastInfer>=62){
@@ -1659,7 +1704,7 @@ function scan(now){
     try{
       if(readCameraFrame()){
         lastVideoProgress=now;
-        handleHand(tracker.detectForVideo(cameraFrame,now).landmarks[0],now);
+        handleHand(detectCameraHand(now),now);
       }else if(now-lastVideoProgress>900){
         handleHand(null,now);
         showHandStatus('等待相机画面');
@@ -1670,6 +1715,7 @@ function scan(now){
       }
     }catch(error){
       stopCamera();
+      showHandStatus('读取相机失败，请重新开启手势');
       toast('手势识别无法读取相机画面，请退出全屏后重新开启手势');
       console.info('手势识别读取失败',error);
       return;
@@ -1681,7 +1727,7 @@ function classifyHand(hand){
   const aspect=(video.videoWidth||480)/(video.videoHeight||360);
   const dx=(a,b)=>(a.x-b.x)*aspect;
   const distance=(a,b)=>Math.hypot(dx(a,b),a.y-b.y,(a.z-b.z)*aspect*.66);
-  const palmLength=Math.max(.035,distance(hand[0],hand[9]));
+  const palmLength=Math.max(.012,distance(hand[0],hand[9]));
   const scale=Math.max(palmLength,distance(hand[5],hand[17]));
   const straight=(a,b,c)=>{
     const x=dx(a,b),y=a.y-b.y,z=(a.z-b.z)*aspect*.66;
@@ -1699,7 +1745,7 @@ function classifyHand(hand){
     return {pose:'pinch',gap};
   }
   if(fingers<=1&&!extended[0])return {pose:'fist',gap};
-  if(fingers===4&&gap>.42)return {pose:'open',gap};
+  if(fingers>=3&&extended[0]&&extended[1]&&gap>.32)return {pose:'open',gap};
   return {pose:'point',gap};
 }
 function updatePhotoPinch(pose,gap,pointed,now){
@@ -1742,19 +1788,18 @@ function handleHand(hand,now){
       cameraAim=palmBefore=null;
       poseBefore=fired='';
       $('selection').hidden=true;
-      if(active)showHandStatus('请把手放进相机画面');
-    }
-    if(now-lastHand>5000&&!noHandNotice){
-      noHandNotice=true;toast('未检测到手势，可增加光线或使用触屏与键鼠');
+      if(active)showHandStatus(now-lastHand>3500?'没找到手，请靠近相机并增加光线':'把一只手放到相机画面中央');
     }
     return;
   }
   if(now-lastHand>260)resetPinch();
-  lastHand=now;noHandNotice=false;
-  if(active)showHandStatus('已识别到手',true);
+  lastHand=now;
   const palm={x:1-hand[9].x,y:hand[9].y};
   const aim={x:1-(hand[4].x+hand[8].x)*.5,y:(hand[4].y+hand[8].y)*.5};
   const {pose,gap}=classifyHand(hand);
+  if(active)showHandStatus({
+    open:'已识别到张手',fist:'已识别到握拳',pinch:'已识别到捏合',point:'已识别到手'
+  }[pose],true);
   cameraAim=cameraAim?{x:mix(cameraAim.x,aim.x,.42),y:mix(cameraAim.y,aim.y,.42)}:aim;
   if(palmBefore&&!drag&&pose!=='pinch'&&!viewer.open){
     const mx=palm.x-palmBefore.x,my=palm.y-palmBefore.y;
