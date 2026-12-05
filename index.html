@@ -173,6 +173,8 @@ body.scene-expanded{overflow:hidden}
 .screen-sky{position:absolute;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none}
 .stage.is-fullscreen .stage-tools{top:max(18px,env(safe-area-inset-top));right:max(18px,env(safe-area-inset-right))}
 .stage.is-fullscreen .prompt{bottom:max(14px,env(safe-area-inset-bottom))}
+/* Keep the video playing in its inline element while removing the fullscreen preview. */
+.stage.is-fullscreen #preview{opacity:0}
 @media(max-width:720px){
   .stage-tools{top:9px;right:9px;gap:6px}
   .screen-toggle{min-height:36px;padding-inline:8px;font-size:10px}
@@ -214,7 +216,7 @@ body.scene-expanded{overflow:hidden}
 </button>
 </div>
 <div class="selection" id="selection" hidden></div>
-<video id="preview" muted autoplay playsinline hidden></video>
+<video id="preview" muted autoplay playsinline webkit-playsinline aria-hidden="true" hidden></video>
 <div class="prompt"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18m-14-4-4 4 4 4m10-8 4 4-4 4"/></svg>拖动旋转 · 点击挂饰查看照片</div>
 </section>
 </main>
@@ -1469,7 +1471,16 @@ window.addEventListener('drop',e=>{
 });
 
 const camButton=$('camera'),video=$('preview');
-const mpBase='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21';
+const handAssetSources=[
+  {
+    base:'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21',
+    model:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'
+  }
+];
+if(location.hostname==='yyc945-web.github.io'&&location.pathname.startsWith('/christmas-tree/')){
+  const base=location.origin+'/christmas-tree/assets/hand-tracking';
+  handAssetSources.unshift({base,model:base+'/hand_landmarker.task'});
+}
 let cameraRun=0,stream=null,tracker=null,active=false,loading=false;
 let scanFrame=0;
 let lastInfer=-Infinity,lastVideo=-1,lastHand=-Infinity,noHandNotice=false;
@@ -1491,43 +1502,91 @@ function stopCamera(){
   tracker?.close();tracker=null;
   cameraState('off');
 }
+async function requestCamera(){
+  const device=navigator.mediaDevices;
+  try{
+    return await device.getUserMedia({audio:false,video:{
+      facingMode:{ideal:'user'},width:{ideal:480},height:{ideal:360},frameRate:{ideal:24,max:30}
+    }});
+  }catch(error){
+    if(error.name!=='OverconstrainedError')throw error;
+    return device.getUserMedia({audio:false,video:true});
+  }
+}
+async function playCameraPreview(input){
+  video.defaultMuted=true;
+  video.muted=true;
+  video.playsInline=true;
+  video.hidden=false;
+  video.srcObject=input;
+  let timeout;
+  try{
+    // Safari must be able to lay out the inline video before playback starts.
+    video.getBoundingClientRect();
+    await Promise.race([
+      video.play(),
+      new Promise((_,reject)=>{
+        timeout=setTimeout(()=>reject(new DOMException('Camera video did not start','TimeoutError')),8000);
+      })
+    ]);
+  }finally{
+    clearTimeout(timeout);
+  }
+}
+async function loadHandTracker(run){
+  let failure;
+  for(const {base,model} of handAssetSources){
+    try{
+      const {FilesetResolver,HandLandmarker}=await import(base+'/vision_bundle.mjs');
+      const files=await FilesetResolver.forVisionTasks(base+'/wasm');
+      if(run!==cameraRun)return null;
+      return await HandLandmarker.createFromOptions(files,{
+        baseOptions:{modelAssetPath:model,delegate:'CPU'},
+        runningMode:'VIDEO',numHands:1,minHandDetectionConfidence:.53,
+        minHandPresenceConfidence:.50,minTrackingConfidence:.5
+      });
+    }catch(error){
+      if(run!==cameraRun)return null;
+      failure=error;
+    }
+  }
+  throw failure;
+}
 async function startCamera(){
   if(!navigator.mediaDevices?.getUserMedia){
-    toast('当前页面无法调用摄像头，请尝试 HTTPS 或 localhost');
+    toast('当前浏览器无法开启摄像头。请用 Safari 或 Chrome 打开 HTTPS 网页');
     return;
   }
   const run=++cameraRun;
   loading=true;cameraState('loading');
   let step='camera';
   try{
-    const input=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:'user',width:{ideal:480},height:{ideal:360},frameRate:{ideal:24,max:30}}});
+    const input=await requestCamera();
     if(run!==cameraRun){input.getTracks().forEach(track=>track.stop());return;}
     stream=input;
-    video.srcObject=input;
-    await video.play();
+    step='video';
+    await playCameraPreview(input);
     if(run!==cameraRun)return;
     step='model';toast('正在加载手势模型');
-    const {FilesetResolver,HandLandmarker}=await import(mpBase+'/vision_bundle.mjs');
-    const files=await FilesetResolver.forVisionTasks(mpBase+'/wasm');
-    if(run!==cameraRun)return;
-    const model=await HandLandmarker.createFromOptions(files,{
-      baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},
-      runningMode:'VIDEO',numHands:1,minHandDetectionConfidence:.53,minHandPresenceConfidence:.50,minTrackingConfidence:.5
-    });
-    if(run!==cameraRun){model.close();return;}
+    const model=await loadHandTracker(run);
+    if(run!==cameraRun){model?.close();return;}
     tracker=model;
     stream.getVideoTracks()[0]?.addEventListener('ended',()=>{
       if(run===cameraRun){stopCamera();toast('摄像头已断开，可使用触屏与键鼠');}
     },{once:true});
-    active=true;loading=false;lastVideo=-1;lastHand=performance.now();noHandNotice=false;
-    video.hidden=false;cameraState('on');
+    active=true;loading=false;lastVideo=-1;lastInfer=-Infinity;lastHand=performance.now();noHandNotice=false;
+    cameraState('on');
     toast('手势已开启 · 将一只手放在画面中');
     scanFrame=requestAnimationFrame(scan);
   }catch(error){
     if(run!==cameraRun)return;
     stopCamera();
-    toast(step==='model'?'手势模型加载失败，可使用触屏与键鼠':
-      error.name==='NotAllowedError'?'摄像头权限未开启，可使用触屏与键鼠':'摄像头不可用，可使用触屏与键鼠');
+    const message=step==='model'?'手势模型加载失败，请检查网络后重试':
+      step==='video'?'相机已授权，但画面未开始播放，请重新开启手势':
+      error.name==='NotAllowedError'?'请在 Safari 的网站设置中允许相机，再重新开启手势':
+      error.name==='NotReadableError'?'相机无法读取，请关闭占用相机的应用后重试':
+      '未能打开相机，请切换到 Safari 或 Chrome 后重试';
+    toast(message);
     console.info('手势启动失败',error);
   }
 }
