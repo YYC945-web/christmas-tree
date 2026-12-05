@@ -175,6 +175,9 @@ body.scene-expanded{overflow:hidden}
 .stage.is-fullscreen .prompt{bottom:max(14px,env(safe-area-inset-bottom))}
 /* Keep the video playing in its inline element while removing the fullscreen preview. */
 .stage.is-fullscreen #preview{opacity:0}
+.hand-status{position:absolute;top:19px;left:18px;padding:5px 9px;border:1px solid var(--edge);border-radius:32px;background:#0b161bd9;color:#e0d8bc;font-size:10px;pointer-events:none}
+.hand-status[data-seen="true"]{color:#c4e9cc}
+@media(max-width:720px){.hand-status{top:57px;left:9px}}
 @media(max-width:720px){
   .stage-tools{top:9px;right:9px;gap:6px}
   .screen-toggle{min-height:36px;padding-inline:8px;font-size:10px}
@@ -200,7 +203,7 @@ body.scene-expanded{overflow:hidden}
 <div class="gesture-grid">
 <button type="button" class="action" id="gather" aria-pressed="true"><span class="action-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12V8a2 2 0 0 1 4 0v3-5a2 2 0 0 1 4 0v5-4a2 2 0 0 1 4 0v5-2a2 2 0 0 1 4 0v4a7 7 0 0 1-7 7h-3a5 5 0 0 1-4-2l-4-5a2 2 0 0 1 3-2l4 3"/></svg></span><span><b>握拳</b><small>汇聚成树</small></span></button>
 <button type="button" class="action" id="scatter" aria-pressed="false"><span class="action-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 13V6a1.5 1.5 0 0 1 3 0v5-8a1.5 1.5 0 0 1 3 0v8-7a1.5 1.5 0 0 1 3 0v7-4a1.5 1.5 0 0 1 3 0v7a7 7 0 0 1-7 7h-1a5 5 0 0 1-4-2l-4-5a1.5 1.5 0 0 1 2-2l3 3"/></svg></span><span><b>张手</b><small>散作星辰</small></span></button>
-<button type="button" class="action" id="focus"><span class="action-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 15a4 4 0 1 1 5-6l2 2 2-5a2 2 0 0 1 4 1l-2 8a7 7 0 0 1-7 6H9a5 5 0 0 1-5-5v-2a2 2 0 0 1 3-2l3 3"/></svg></span><span><b>捏合</b><small>查看照片</small></span></button>
+<button type="button" class="action" id="focus"><span class="action-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 15a4 4 0 1 1 5-6l2 2 2-5a2 2 0 0 1 4 1l-2 8a7 7 0 0 1-7 6H9a5 5 0 0 1-5-5v-2a2 2 0 0 1 3-2l3 3"/></svg></span><span><b>捏合</b><small>对准照片捏合</small></span></button>
 <button type="button" class="action" id="turn"><span class="action-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6m2-11v6h-6"/></svg></span><span><b>移动</b><small>旋转视角</small></span></button>
 </div>
 <p class="keys">空格 开合 · 方向键 旋转 · Enter 查看照片</p>
@@ -215,6 +218,7 @@ body.scene-expanded{overflow:hidden}
 <span id="screen-label">全屏</span>
 </button>
 </div>
+<div class="hand-status" id="hand-status" role="status" hidden></div>
 <div class="selection" id="selection" hidden></div>
 <video id="preview" muted autoplay playsinline webkit-playsinline aria-hidden="true" hidden></video>
 <div class="prompt"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18m-14-4-4 4 4 4m10-8 4 4-4 4"/></svg>拖动旋转 · 点击挂饰查看照片</div>
@@ -925,6 +929,19 @@ function drawTreeOrnament(o,p,z,t) {
   ink.drawImage(ornamentTextures[o.kind],-r*(128/76),-r*(141/76),dimension,dimension);
   ink.restore();
 }
+function pickPointedPhoto(aim) {
+  const x=w*aim.x,y=h*aim.y;
+  const assist=clamp(Math.min(w,h)*.045,12,24);
+  let closest=null,best=Infinity;
+  for(const hit of hits){
+    const distance=Math.hypot(x-hit.x,y-hit.y);
+    if(distance<=hit.r+assist&&distance<best){
+      closest=hit;
+      best=distance;
+    }
+  }
+  return closest;
+}
 function pick(x,y,nearest=false) {
   let best=null, score=Infinity;
   for(const hit of hits){
@@ -1047,7 +1064,7 @@ function frame(ms) {
     decor.push({i,z:pos.z,p});
     hits.push({i,x:p.x,y:p.y,z:pos.z,r:ornamentRadius(p)});
   }
-  const pointed=cameraAim&&spread>.56?pick(w*cameraAim.x,h*cameraAim.y,true):null;
+  const pointed=cameraAim&&!$('viewer').open?pickPointedPhoto(cameraAim):null;
   decor.sort((a,b)=>a.z-b.z);
   for(const d of decor){
     if(d.gift)drawGift(d.gift,d.pos,d.p,t);
@@ -1470,7 +1487,18 @@ window.addEventListener('drop',e=>{
   if(e.dataTransfer.files.length)addPhotos(e.dataTransfer.files);
 });
 
-const camButton=$('camera'),video=$('preview');
+const camButton=$('camera'),video=$('preview'),handStatus=$('hand-status');
+const cameraFrame=document.createElement('canvas');
+const cameraFrameContext=cameraFrame.getContext('2d');
+const frameSample=document.createElement('canvas');
+frameSample.width=frameSample.height=12;
+const frameSampleContext=frameSample.getContext('2d',{willReadFrequently:true});
+let lastFrameSignature=null,lastVideoProgress=0,lastResumeAttempt=0;
+function showHandStatus(message,seen=false){
+  if(handStatus.textContent!==message)handStatus.textContent=message;
+  handStatus.dataset.seen=String(seen);
+  handStatus.hidden=!message;
+}
 const handAssetSources=[
   {
     base:'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21',
@@ -1484,7 +1512,13 @@ if(location.hostname==='yyc945-web.github.io'&&location.pathname.startsWith('/ch
 let cameraRun=0,stream=null,tracker=null,active=false,loading=false;
 let scanFrame=0;
 let lastInfer=-Infinity,lastVideo=-1,lastHand=-Infinity,noHandNotice=false;
-let palmBefore=null,poseBefore='',poseAt=0,fired='',pinched=false;
+let palmBefore=null,poseBefore='',poseAt=0,fired='';
+let pinchArmed=false,pinchReleasedAt=null,pinchStartedAt=null,pinchTarget=null,pinchFrames=0;
+function resetPinch(){
+  pinchArmed=false;
+  pinchReleasedAt=pinchStartedAt=pinchTarget=null;
+  pinchFrames=0;
+}
 function cameraState(state){
   camButton.dataset.camera=state;
   camButton.setAttribute('aria-pressed',String(state!=='off'));
@@ -1495,8 +1529,9 @@ function stopCamera(){
   active=loading=false;
   cancelAnimationFrame(scanFrame);
   cameraAim=palmBefore=null;
-  poseBefore=fired='';poseAt=0;pinched=false;
+  poseBefore=fired='';poseAt=0;resetPinch();
   $('selection').hidden=true;
+  showHandStatus('');
   stream?.getTracks().forEach(track=>track.stop());
   stream=null;video.pause();video.srcObject=null;video.hidden=true;
   tracker?.close();tracker=null;
@@ -1575,6 +1610,8 @@ async function startCamera(){
       if(run===cameraRun){stopCamera();toast('摄像头已断开，可使用触屏与键鼠');}
     },{once:true});
     active=true;loading=false;lastVideo=-1;lastInfer=-Infinity;lastHand=performance.now();noHandNotice=false;
+    lastFrameSignature=null;lastVideoProgress=lastHand;lastResumeAttempt=0;
+    showHandStatus('请把手放进相机画面');
     cameraState('on');
     toast('手势已开启 · 将一只手放在画面中');
     scanFrame=requestAnimationFrame(scan);
@@ -1591,12 +1628,52 @@ async function startCamera(){
   }
 }
 camButton.onclick=()=>active||loading?stopCamera():startCamera();
+function readCameraFrame(){
+  if(video.readyState<2||!video.videoWidth||!video.videoHeight)return false;
+  const scale=Math.min(1,480/Math.max(video.videoWidth,video.videoHeight));
+  const width=Math.max(1,Math.round(video.videoWidth*scale));
+  const height=Math.max(1,Math.round(video.videoHeight*scale));
+  if(cameraFrame.width!==width||cameraFrame.height!==height){
+    cameraFrame.width=width;
+    cameraFrame.height=height;
+  }
+  cameraFrameContext.drawImage(video,0,0,width,height);
+
+  // Some mobile video streams keep currentTime fixed even as the image changes.
+  // Compare a small sample when the clock stalls so repeated frames cannot trigger a gesture.
+  frameSampleContext.drawImage(cameraFrame,0,0,12,12);
+  const pixels=frameSampleContext.getImageData(0,0,12,12).data;
+  let signature=0;
+  for(let i=0;i<pixels.length;i+=4){
+    signature=Math.imul(signature,31)+pixels[i]+pixels[i+1]*17+pixels[i+2]*97|0;
+  }
+  const fresh=video.currentTime!==lastVideo||signature!==lastFrameSignature;
+  lastFrameSignature=signature;
+  lastVideo=video.currentTime;
+  return fresh;
+}
 function scan(now){
   if(!active)return;
-  if(now-lastInfer>=55&&video.readyState>=2&&video.currentTime!==lastVideo){
-    lastInfer=now;lastVideo=video.currentTime;
-    try{handleHand(tracker.detectForVideo(video,now).landmarks[0],now);}
-    catch(error){stopCamera();toast('手势识别已停止，可使用触屏与键鼠');console.info(error);return;}
+  if(now-lastInfer>=62){
+    lastInfer=now;
+    try{
+      if(readCameraFrame()){
+        lastVideoProgress=now;
+        handleHand(tracker.detectForVideo(cameraFrame,now).landmarks[0],now);
+      }else if(now-lastVideoProgress>900){
+        handleHand(null,now);
+        showHandStatus('等待相机画面');
+        if(video.paused&&!document.hidden&&now-lastResumeAttempt>1600){
+          lastResumeAttempt=now;
+          video.play().catch(()=>{});
+        }
+      }
+    }catch(error){
+      stopCamera();
+      toast('手势识别无法读取相机画面，请退出全屏后重新开启手势');
+      console.info('手势识别读取失败',error);
+      return;
+    }
   }
   scanFrame=requestAnimationFrame(scan);
 }
@@ -1604,7 +1681,8 @@ function classifyHand(hand){
   const aspect=(video.videoWidth||480)/(video.videoHeight||360);
   const dx=(a,b)=>(a.x-b.x)*aspect;
   const distance=(a,b)=>Math.hypot(dx(a,b),a.y-b.y,(a.z-b.z)*aspect*.66);
-  const scale=Math.max(.035,distance(hand[0],hand[9]),distance(hand[5],hand[17]));
+  const palmLength=Math.max(.035,distance(hand[0],hand[9]));
+  const scale=Math.max(palmLength,distance(hand[5],hand[17]));
   const straight=(a,b,c)=>{
     const x=dx(a,b),y=a.y-b.y,z=(a.z-b.z)*aspect*.66;
     const u=dx(c,b),v=c.y-b.y,q=(c.z-b.z)*aspect*.66;
@@ -1615,28 +1693,68 @@ function classifyHand(hand){
   );
   const fingers=extended.filter(Boolean).length;
   const gap=distance(hand[4],hand[8])/scale;
-  if(pinched?gap>.34:gap<.24)pinched=!pinched;
-  if(pinched&&(fingers>0||distance(hand[5],hand[8])>scale*.58))return 'pinch';
-  if(fingers<=1&&!extended[0])return 'fist';
-  if(fingers===4&&gap>.42)return 'open';
-  return 'point';
+  const indexReach=distance(hand[5],hand[8])/palmLength;
+  const tipsBeyondPalm=Math.min(distance(hand[0],hand[4]),distance(hand[0],hand[8]))>palmLength*.98;
+  if(gap<=.14&&tipsBeyondPalm&&indexReach>.19&&(fingers>0||indexReach>.57)){
+    return {pose:'pinch',gap};
+  }
+  if(fingers<=1&&!extended[0])return {pose:'fist',gap};
+  if(fingers===4&&gap>.42)return {pose:'open',gap};
+  return {pose:'point',gap};
+}
+function updatePhotoPinch(pose,gap,pointed,now){
+  if(pose!=='pinch'){
+    pinchStartedAt=pinchTarget=null;
+    pinchFrames=0;
+    if(gap>=.36&&pose!=='fist'){
+      pinchReleasedAt??=now;
+      if(now-pinchReleasedAt>=120)pinchArmed=true;
+    }else{
+      pinchReleasedAt=null;
+      if(pose==='fist')pinchArmed=false;
+    }
+    return;
+  }
+
+  pinchReleasedAt=null;
+  const target=viewer.open?'close':(pointed?photos[pointed.i]:null);
+  if(!pinchArmed||target===null){
+    pinchStartedAt=pinchTarget=null;
+    pinchFrames=0;
+    return;
+  }
+  if(target!==pinchTarget){
+    pinchTarget=target;
+    pinchStartedAt=now;
+    pinchFrames=0;
+  }
+  pinchFrames++;
+  if(pinchFrames<4||now-pinchStartedAt<240)return;
+
+  resetPinch();
+  if(target==='close')viewer.close();
+  else openPhoto(pointed.i);
 }
 function handleHand(hand,now){
   if(!hand){
+    resetPinch();
     if(now-lastHand>260){
       cameraAim=palmBefore=null;
-      poseBefore=fired='';pinched=false;
+      poseBefore=fired='';
       $('selection').hidden=true;
+      if(active)showHandStatus('请把手放进相机画面');
     }
     if(now-lastHand>5000&&!noHandNotice){
       noHandNotice=true;toast('未检测到手势，可增加光线或使用触屏与键鼠');
     }
     return;
   }
+  if(now-lastHand>260)resetPinch();
   lastHand=now;noHandNotice=false;
+  if(active)showHandStatus('已识别到手',true);
   const palm={x:1-hand[9].x,y:hand[9].y};
   const aim={x:1-(hand[4].x+hand[8].x)*.5,y:(hand[4].y+hand[8].y)*.5};
-  const pose=classifyHand(hand);
+  const {pose,gap}=classifyHand(hand);
   cameraAim=cameraAim?{x:mix(cameraAim.x,aim.x,.42),y:mix(cameraAim.y,aim.y,.42)}:aim;
   if(palmBefore&&!drag&&pose!=='pinch'&&!viewer.open){
     const mx=palm.x-palmBefore.x,my=palm.y-palmBefore.y;
@@ -1644,22 +1762,19 @@ function handleHand(hand,now){
     if(Math.abs(my)>.003&&Math.abs(my)<.18)targetTilt=clamp(targetTilt+my*1.47,-.50,.50);
   }
   palmBefore=palm;
+  const pointed=pickPointedPhoto(cameraAim);
   const selection=$('selection');
-  selection.hidden=!photos.length||wanted!==1||viewer.open;
+  selection.hidden=!pointed||viewer.open;
   if(!selection.hidden){
     selection.style.left=(scene.offsetLeft+clamp(cameraAim.x,0,1)*w)+'px';
     selection.style.top=(scene.offsetTop+clamp(cameraAim.y,0,1)*h)+'px';
   }
+  updatePhotoPinch(pose,gap,pointed,now);
   if(pose!==poseBefore){poseBefore=pose;poseAt=now;return;}
-  if(now-poseAt<(pose==='pinch'?100:135)||pose===fired)return;
+  if(now-poseAt<135||pose===fired||viewer.open)return;
   fired=pose;
-  if(pose==='pinch'){
-    if(viewer.open)viewer.close();
-    else openPhoto(pick(w*cameraAim.x,h*cameraAim.y,true)?.i ?? 0);
-  }else if(!viewer.open){
-    if(pose==='fist')setMode(0);
-    if(pose==='open')setMode(1);
-  }
+  if(pose==='fist')setMode(0);
+  if(pose==='open')setMode(1);
 }
 window.addEventListener('pagehide',stopCamera);
 mobile.addEventListener('change',()=>{layoutOrnaments();resize();});
