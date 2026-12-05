@@ -1514,7 +1514,7 @@ if(location.hostname==='yyc945-web.github.io'&&location.pathname.startsWith('/ch
   handAssetSources.unshift({base,model:base+'/hand_landmarker.task'});
 }
 let cameraRun=0,stream=null,tracker=null,active=false,loading=false;
-let scanFrame=0;
+let scanFrame=0,trackerDownload=null;
 let lastInfer=-Infinity,lastVideo=-1,lastHand=-Infinity;
 let palmBefore=null,poseBefore='',poseAt=0,fired='';
 let pinchArmed=false,pinchReleasedAt=null,pinchStartedAt=null,pinchTarget=null,pinchFrames=0;
@@ -1532,6 +1532,8 @@ function stopCamera(){
   cameraRun++;
   active=loading=false;
   cancelAnimationFrame(scanFrame);
+  trackerDownload?.abort();
+  trackerDownload=null;
   cameraAim=palmBefore=null;
   poseBefore=fired='';poseAt=0;resetPinch();
   $('selection').hidden=true;
@@ -1572,21 +1574,76 @@ async function playCameraPreview(input){
     clearTimeout(timeout);
   }
 }
-async function loadHandTracker(run){
+function withModelDeadline(signal,milliseconds,operation){
+  if(signal.aborted)return Promise.reject(signal.reason);
+  const step=new AbortController();
+  const cancel=()=>step.abort(signal.reason);
+  signal.addEventListener('abort',cancel,{once:true});
+  const timer=setTimeout(()=>step.abort(new DOMException('Hand model initialization timed out','TimeoutError')),milliseconds);
+  const interrupted=new Promise((_,reject)=>{
+    step.signal.addEventListener('abort',()=>reject(step.signal.reason),{once:true});
+  });
+  return Promise.race([interrupted,Promise.resolve().then(()=>operation(step.signal))])
+    .finally(()=>{
+      clearTimeout(timer);
+      signal.removeEventListener('abort',cancel);
+    });
+}
+async function fetchHandAsset(url,signal){
+  const response=await fetch(url,{signal});
+  if(!response.ok)throw new Error('Hand model resource returned HTTP '+response.status);
+  return response.arrayBuffer();
+}
+async function loadHandTracker(signal){
+  return withModelDeadline(signal,42000,loadHandTrackerFromSources);
+}
+async function loadHandTrackerFromSources(signal){
   let failure;
-  for(const {base,model} of handAssetSources){
+  for(const [index,{base,model}] of handAssetSources.entries()){
+    if(signal.aborted)throw signal.reason;
     try{
-      const {FilesetResolver,HandLandmarker}=await import(base+'/vision_bundle.mjs');
-      const files=await FilesetResolver.forVisionTasks(base+'/wasm');
-      if(run!==cameraRun)return null;
-      return await HandLandmarker.createFromOptions(files,{
-        baseOptions:{modelAssetPath:model,delegate:'CPU'},
-        runningMode:'VIDEO',numHands:1,minHandDetectionConfidence:.53,
-        minHandPresenceConfidence:.50,minTrackingConfidence:.5
-      });
+      showHandStatus(index?'正在从备用站点下载手势模型':'正在下载手势模型');
+      const [vision,modelBytes]=await withModelDeadline(signal,20000,step=>Promise.all([
+        import(base+'/vision_bundle.mjs'),
+        fetchHandAsset(model,step)
+      ]));
+      const files=await withModelDeadline(signal,2500,()=>vision.FilesetResolver.forVisionTasks(base+'/wasm'));
+      const runtimes=[files];
+      const compatibleLoader=base+'/wasm/vision_wasm_nosimd_internal.js';
+      if(files.wasmLoaderPath!==compatibleLoader){
+        runtimes.push({
+          wasmLoaderPath:compatibleLoader,
+          wasmBinaryPath:base+'/wasm/vision_wasm_nosimd_internal.wasm'
+        });
+      }
+      for(const [attempt,runtime] of runtimes.entries()){
+        if(signal.aborted)throw signal.reason;
+        try{
+          showHandStatus(attempt?'正在加载兼容识别组件':'正在加载手势识别组件');
+          return await withModelDeadline(signal,13500,async step=>{
+            const instance=await vision.HandLandmarker.createFromOptions(runtime,{
+              // Use a regular canvas for WebGL input on Safari, including builds with partial OffscreenCanvas support.
+              canvas:document.createElement('canvas'),
+              baseOptions:{modelAssetBuffer:new Uint8Array(modelBytes),delegate:'CPU'},
+              runningMode:'VIDEO',numHands:1,minHandDetectionConfidence:.53,
+              minHandPresenceConfidence:.50,minTrackingConfidence:.5
+            });
+            if(step.aborted){
+              instance.close();
+              throw step.reason;
+            }
+            return instance;
+          });
+        }catch(error){
+          if(signal.aborted)throw signal.reason;
+          failure=error;
+          console.info('手势识别组件启动失败',error);
+        }
+      }
     }catch(error){
-      if(run!==cameraRun)return null;
+      if(signal.aborted)throw signal.reason;
       failure=error;
+      console.info('手势模型载入失败',error);
     }
   }
   throw failure;
@@ -1609,9 +1666,10 @@ async function startCamera(){
     await playCameraPreview(input);
     if(run!==cameraRun)return;
     step='model';
-    showHandStatus('正在加载手势模型');
-    const model=await loadHandTracker(run);
-    if(run!==cameraRun){model?.close();return;}
+    trackerDownload=new AbortController();
+    const model=await loadHandTracker(trackerDownload.signal);
+    if(run!==cameraRun){model.close();return;}
+    trackerDownload=null;
     tracker=model;
     stream.getVideoTracks()[0]?.addEventListener('ended',()=>{
       if(run===cameraRun){stopCamera();toast('摄像头已断开，可使用触屏与键鼠');}
@@ -1626,7 +1684,7 @@ async function startCamera(){
   }catch(error){
     if(run!==cameraRun)return;
     stopCamera();
-    const message=step==='model'?'手势模型加载失败，请检查网络后重试':
+    const message=step==='model'?(error.name==='TimeoutError'?'手势识别启动超时，请点「开启手势」重试':'手势组件加载失败，请点「开启手势」重试'):
       step==='video'?'相机已授权，但画面未开始播放，请重新开启手势':
       error.name==='NotAllowedError'?'请在 Safari 的网站设置中允许相机，再重新开启手势':
       error.name==='NotReadableError'?'相机无法读取，请关闭占用相机的应用后重试':
