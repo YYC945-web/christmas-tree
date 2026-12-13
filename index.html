@@ -175,6 +175,10 @@ body.scene-expanded{overflow:hidden}
 .stage.is-fullscreen .prompt{bottom:max(14px,env(safe-area-inset-bottom))}
 /* Keep the video playing in its inline element while removing the fullscreen preview. */
 .stage.is-fullscreen #preview{opacity:0}
+.stage.is-fullscreen.in-stars{overflow:hidden}
+.stage.is-fullscreen.in-stars .state,.stage.is-fullscreen.in-stars .prompt,
+.stage.is-fullscreen.in-stars .hand-status[data-seen="true"]{display:none}
+.stage.is-fullscreen.in-stars .screen-toggle{background:#07112050;border-color:#ffdfa834}
 .hand-status{position:absolute;top:19px;left:18px;padding:5px 9px;border:1px solid var(--edge);border-radius:32px;background:#0b161bd9;color:#e0d8bc;font-size:10px;pointer-events:none}
 .hand-status[data-seen="true"]{color:#c4e9cc}
 @media(max-width:720px){.hand-status{top:57px;left:9px}}
@@ -458,10 +462,11 @@ function paintSky(){
 }
 const starRandom=seeded(5723);
 const skyStars=Array.from({length:530},()=>({
-  u:starRandom(),v:starRandom()*.87,r:.16+starRandom()**4*1.19,phase:starRandom()*TAU
+  u:starRandom(),v:starRandom(),r:.16+starRandom()**4*1.19,phase:starRandom()*TAU
 }));
 function renderSky(t){
-  if(skyPaintedAt>=0&&t-skyPaintedAt<.085)return;
+  if(!reduced.matches&&skyPaintedAt>=0&&t-skyPaintedAt<.085)return;
+  if(reduced.matches&&skyPaintedAt>=0&&Math.abs(wanted-spread)<.001)return;
   skyPaintedAt=t;
   const ctx=screenSky.hidden?skyInk:screenBackdrop;
   const W=skyWidth,H=skyHeight;
@@ -479,6 +484,21 @@ function renderSky(t){
     ctx.drawImage(skyLayers[i],W*(-.13+amplitude),H*(.01+.022*Math.cos(t*.14+i)),W*1.26,H*(.60+.04*Math.sin(t*.15+i)));
   }
   ctx.restore();
+  if(spread>.001){
+    ctx.save();
+    ctx.globalAlpha=spread;
+    const space=ctx.createLinearGradient(0,0,W*.3,H);
+    space.addColorStop(0,'#07091bf7');
+    space.addColorStop(.48,'#0a1028da');
+    space.addColorStop(1,'#030919fc');
+    ctx.fillStyle=space;
+    ctx.fillRect(0,0,W,H);
+    const span=Math.max(W,H);
+    glow(ctx,W*.2,H*.62,span*.39,'37,112,140',.29);
+    glow(ctx,W*.76,H*.21,span*.36,'97,65,145',.24);
+    glow(ctx,W*.53,H*.52,span*.32,'206,124,64',.16);
+    ctx.restore();
+  }
   for(const star of skyStars){
     const x=star.u*W,y=star.v*H;
     const f=.63+.27*Math.sin(star.phase+t*1.25);
@@ -503,8 +523,12 @@ function renderSky(t){
     ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+W*.088,y-H*.049);ctx.stroke();
     glow(ctx,x,y,7,'255,230,192',.91);ctx.globalAlpha=1;
   }
-  ctx.drawImage(landscape,0,0,W,H);
-  glow(ctx,W*cx,H*.66,H*.40,'66,151,172',.12);
+  if(spread<.995){
+    ctx.globalAlpha=1-spread;
+    ctx.drawImage(landscape,0,0,W,H);
+    glow(ctx,W*cx,H*.66,H*.40,'66,151,172',.12);
+    ctx.globalAlpha=1;
+  }
 }
 
 function resize() {
@@ -565,7 +589,7 @@ const gifts = Array.from({length:9},(_,i)=>{
     spin:a*.77,paint:i%giftPaint.length
   };
 });
-const tip={x:0,y:3.23,z:0,sx:.45,sy:3.24,sz:.23,phase:3};
+const tip={x:0,y:3.23,z:0,sx:.45,sy:2.72,sz:.23,phase:3};
 const photoOrnaments=Array.from({length:12},(_,i)=>({phase:i*2.39996,sx:0,sy:0,sz:0,x:0,y:0,z:0}));
 const ornamentKinds=[0,2,1,4,0,1,4,0,3,1,4,0,3,1];
 const treeOrnaments=ornamentKinds.map((kind,i)=>{
@@ -587,7 +611,7 @@ function sceneUnit(k){
 }
 function layoutOrnaments() {
   const n=photos.length;
-  const extent=Math.min(4.55,w/sceneUnit(1)*.37);
+  const extent=3.95;
   for(let i=0;i<n;i++){
     const o=photoOrnaments[i];
     const u=n===1?.37:i/(n-1);
@@ -612,12 +636,13 @@ function position(o,t,k,out) {
   const z=mix(o.z,o.sz+Math.sin(t*.57+o.phase)*.22,k);
   const ca=Math.cos(angle+twist), sa=Math.sin(angle+twist);
   const tx=x*ca+z*sa,tz=z*ca-x*sa;
-  out.x=tx;
-  out.y=y*Math.cos(tilt)-tz*Math.sin(tilt);
+  // Spread the orbit across the viewport after rotation so the depth and sprite sizes stay natural.
+  out.x=tx*fieldWidth;
+  out.y=(y*Math.cos(tilt)-tz*Math.sin(tilt))*fieldHeight;
   out.z=y*Math.sin(tilt)+tz*Math.cos(tilt);
   return out;
 }
-let unit = 1;
+let unit=1,fieldWidth=1,fieldHeight=1;
 const distance=12, aimY=.19;
 function project(o,out) {
   const factor = distance/(distance-o.z);
@@ -656,7 +681,7 @@ function drawTip(p,t) {
 }
 function drawFloor() {
   const {x,y,r}=project({x:0,y:-2.84,z:0},{});
-  const opacity=1-spread*.73;
+  const opacity=1-spread;
   ink.save();ink.translate(x,y);ink.scale(1,.23);
   glow(ink,0,0,r*3.35,'174,136,76',.24*opacity);
   glow(ink,0,r*.2,r*2.31,'78,162,128',.21*opacity);
@@ -1295,7 +1320,7 @@ function drawFairyLights(t){
     const front=clamp(.48+pos.z*.52/(1.1-u),.08,1);
     const pulse=(.5+.5*Math.cos(t*2.05-u*TAU*3))**6;
     const visibility=mix(.25+.75*front,.84,spread);
-    const radius=p.r*(.115+.106*pulse+(i%4===0?.143:0))*(1+spread*.61);
+    const radius=p.r*(.115+.106*pulse+(i%4===0?.143:0))*(1+spread*.86);
     ink.globalAlpha=visibility*(.46+.23*pulse);
     ink.drawImage(fairyLamp,p.x-radius,p.y-radius,radius*2,radius*2);
     if(i%11===0)starGlint(p.x,p.y,radius*.52,visibility*(.22+.7*pulse));
@@ -1393,9 +1418,11 @@ function frame(ms) {
   angle=mix(angle,targetAngle,1-Math.exp(-dt*8));
   tilt=mix(tilt,targetTilt,1-Math.exp(-dt*8));
   unit=sceneUnit(spread);
+  fieldWidth=mix(1,w/(unit*8.9),spread);
+  fieldHeight=mix(1,h/(unit*6.95),spread);
   ink.clearRect(0,0,w,h);
   renderSky(t);
-  drawFloor();
+  if(spread<.99)drawFloor();
   drawNeedles(t);
   if(three){
     three.render(t);
@@ -1406,7 +1433,7 @@ function frame(ms) {
       const s=Math.max(.65,o.size*p.r*.67);
       const twinkle=.75+Math.sin(t*2+o.phase)*.21;
       ink.globalAlpha=(o.color>=5?twinkle:.72)*mix(1,twinkle,spread);
-      ink.fillStyle=palette[o.color];
+      ink.fillStyle=spread>.55&&o.color<5?(o.phase<3?'#ffe4b2':'#bfdff9'):palette[o.color];
       if(o.color>=5 && o.color<=7 && o.size>.039)glow(ink,p.x,p.y,s*3.6,'250,184,77',.18);
       if(o.phase>5.35){
         polygon([[p.x,p.y-s*1.55],[p.x+s*.63,p.y],[p.x,p.y+s*1.08],[p.x-s*.75,p.y]]);
@@ -1479,11 +1506,14 @@ async function loadThree() {
     geo.attributes.position.setUsage(T.DynamicDrawUsage);
     const material=new T.ShaderMaterial({
       transparent:true,depthWrite:false,
-      uniforms:{clock:{value:0},scale:{value:1}},
+      uniforms:{clock:{value:0},scale:{value:1},scattered:{value:0}},
       vertexShader:`attribute vec3 tint; attribute float radius; attribute float phase;
-      uniform float clock; uniform float scale; varying vec3 vTint; varying float vLight; varying float vPhase;
+      uniform float clock; uniform float scale; uniform float scattered;
+      varying vec3 vTint; varying float vLight; varying float vPhase;
       void main(){vec4 p=modelViewMatrix*vec4(position,1.0);gl_Position=projectionMatrix*p;
-        gl_PointSize=max(2.0,radius*2.5*scale*12.0/-p.z);vTint=tint;vPhase=phase;
+        gl_PointSize=max(2.0,radius*2.5*scale*12.0/-p.z);
+        vec3 sparkle=mix(vec3(1.0,.72,.35),vec3(.52,.81,1.0),step(3.0,phase));
+        vTint=mix(tint,sparkle,scattered*.78);vPhase=phase;
         vLight=0.83+0.17*sin(clock*2.0+phase);}`,
       fragmentShader:`varying vec3 vTint;varying float vLight;varying float vPhase;
       void main(){
@@ -1512,6 +1542,7 @@ async function loadThree() {
         particles.forEach((o,i)=>{position(o,t,spread,pos);coords[i*3]=pos.x;coords[i*3+1]=pos.y;coords[i*3+2]=pos.z;});
         geo.attributes.position.needsUpdate=true;
         material.uniforms.clock.value=t;material.uniforms.scale.value=unit*dpr;
+        material.uniforms.scattered.value=spread;
         renderer.render(world,cam);
       }
     };
@@ -1531,10 +1562,18 @@ function toast(message) {
 }
 function setMode(value) {
   if(wanted!==value){
+    wanted=value;
     transitionStart=performance.now();
     impulse=value?1:-.44;
+    stage.classList.toggle('in-stars',!!value);
+    if(value&&!stage.classList.contains('is-fullscreen')){
+      immersiveStars=true;
+      syncScreen(true);
+    }else if(!value&&immersiveStars){
+      immersiveStars=false;
+      syncScreen(true);
+    }
   }
-  wanted=value;
   $('gather').setAttribute('aria-pressed',String(!value));
   $('scatter').setAttribute('aria-pressed',String(!!value));
   $('state').textContent=value?'星辰模式':'树形模式';
@@ -1611,15 +1650,19 @@ stage.append(viewer);
 const screenBackdrop=screenSky.getContext('2d');
 const unfocusedControls=document.querySelectorAll('header, .intro, footer');
 const toastParent=$('toast').parentNode;
-let screenOverlay=false, screenRequest=false;
+let screenOverlay=false, screenRequest=false, immersiveStars=false;
+let fieldTransition;
 
 
-function syncScreen() {
-  const expanded=document.fullscreenElement===stage||screenOverlay;
+function syncScreen(animateField=false) {
+  const overlay=screenOverlay||immersiveStars;
+  const expanded=document.fullscreenElement===stage||overlay;
+  const before=scene.getBoundingClientRect();
+  fieldTransition?.cancel();
   stage.classList.toggle('is-fullscreen',expanded);
-  stage.classList.toggle('screen-overlay',screenOverlay);
-  document.body.classList.toggle('scene-expanded',screenOverlay);
-  for(const control of unfocusedControls)control.inert=screenOverlay;
+  stage.classList.toggle('screen-overlay',overlay);
+  document.body.classList.toggle('scene-expanded',overlay);
+  for(const control of unfocusedControls)control.inert=overlay;
   screenButton.setAttribute('aria-pressed',String(expanded));
   screenButton.setAttribute('aria-label',expanded?'退出全屏':'全屏展示');
   screenButton.title=expanded?'退出全屏':'全屏展示';
@@ -1627,9 +1670,19 @@ function syncScreen() {
   screenSky.hidden=!expanded;
   (expanded?stage:toastParent).append($('toast'));
   resize();
+  if(!expanded&&wanted)setMode(0);
+  if(animateField===true&&!reduced.matches&&scene.animate){
+    const after=scene.getBoundingClientRect();
+    const dx=before.left+before.width/2-after.left-after.width/2;
+    const dy=before.top+before.height/2-after.top-after.height/2;
+    const from='translate('+dx+'px,'+dy+'px) scale('+before.width/w+','+before.height/h+')';
+    fieldTransition=scene.animate([{transform:from},{transform:'none'}],
+      {duration:expanded?560:840,easing:'cubic-bezier(.2,.75,.26,1)'});
+  }
 }
 screenButton.onclick=async()=>{
   if(screenRequest)return;
+  if(immersiveStars){setMode(0);return;}
   screenRequest=true;
   try{
     if(screenOverlay){
@@ -1649,9 +1702,11 @@ screenButton.onclick=async()=>{
     syncScreen();
   }
 };
-document.addEventListener('fullscreenchange',syncScreen);
+document.addEventListener('fullscreenchange',()=>syncScreen());
 window.addEventListener('keydown',event=>{
-  if(event.key==='Escape'&&screenOverlay&&!viewer.open){
+  if(event.key==='Escape'&&immersiveStars&&!viewer.open){
+    setMode(0);
+  }else if(event.key==='Escape'&&screenOverlay&&!viewer.open){
     screenOverlay=false;
     syncScreen();
     screenButton.focus();
