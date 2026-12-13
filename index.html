@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#071712">
-<title>星夜圣诞树 · Noël</title>
+<title>Starlit Christmas · Noël</title>
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@400;500;600&family=Noto+Serif+SC:wght@400;500;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@400;500;600&family=Cormorant+Garamond:ital,wght@0,500;1,500&display=swap');
 :root{color-scheme:dark;--gold:#e8c982;--paper:#fff1d2;--muted:#b1bdb1;--edge:rgba(227,204,145,.22);--glass:rgba(10,26,21,.72)}
 *{box-sizing:border-box}
 body{margin:0;color:var(--paper);background:#071712;font:14px/1.5 'Microsoft YaHei','PingFang SC',system-ui,sans-serif}
@@ -30,10 +30,6 @@ header{position:relative;z-index:2;margin:0 clamp(20px,4.15vw,72px);min-height:8
 [data-camera="on"] .dot,.state .dot{background:#a5deb3;box-shadow:0 0 12px #83ebab}
 main{position:relative;display:grid;grid-template-columns:minmax(272px,370px) 1fr;align-items:center;padding:0 clamp(20px,4.15vw,72px);min-width:0}
 .intro{z-index:1;padding:27px 0 20px;max-width:345px}
-.eyebrow{display:flex;align-items:center;gap:12px;color:var(--gold);font:500 11px/1.3 'Cinzel',Georgia,serif;letter-spacing:.3em}
-.eyebrow::before{content:"";width:23px;height:1px;background:#dfc38a}
-h1{white-space:nowrap;font:500 clamp(42px,4.25vw,70px)/1.18 'Noto Serif SC','Songti SC',SimSun,serif;letter-spacing:.06em;margin:12px 0 9px}
-.subtitle{font:400 clamp(14px,1.45vw,23px)/1.3 'Cinzel',Georgia,serif;color:var(--gold);letter-spacing:.18em;margin:0 0 19px}
 .lede{margin:0;color:#c4cdc0;font-size:13px;letter-spacing:.08em}
 .guide{margin:29px 0 0;padding:14px 16px 10px;background:linear-gradient(135deg,#15291fbd,#0c1e1a77);border:1px solid var(--edge);border-radius:16px;max-width:295px;backdrop-filter:blur(8px)}
 .guide h2{font-size:11px;font-weight:500;letter-spacing:.16em;color:#d2c3a1;margin:0 0 9px}
@@ -82,7 +78,7 @@ dialog::backdrop{background:#03091472}
 .close{position:absolute;top:20px;right:20px;z-index:1;font-size:16px}
 @media(pointer:coarse){.photo-paste{display:block}.thumb .remove{opacity:1;pointer-events:auto}.remove::after{content:"";position:absolute;inset:-5px}}
 @media(min-width:900px) and (min-height:850px){.intro{transform:translateY(-14px)}.shell{grid-template-rows:88px minmax(590px,1fr) auto}footer{margin-bottom:25px}}
-@media(max-width:720px){.shell{grid-template-rows:auto auto auto;min-height:100svh}.vignette{background:linear-gradient(0deg,#060f10,transparent 65%,#050f10a3)}header{min-height:57px}.brand-sub{display:none}.brand-name{font-size:15px}main{display:flex;flex-direction:column;align-items:stretch}.intro{display:contents}.eyebrow{align-self:center;margin-top:18px;font-size:9px}.eyebrow::before{display:none}h1{margin:5px 0 0;text-align:center;font-size:42px}.subtitle{text-align:center;margin:4px 0 0;font-size:12px}.lede{display:none}.stage{height:clamp(300px,53svh,520px);order:1}.state{top:6px;font-size:9px}.prompt{bottom:8px}#scene{inset:0 -20px}.guide{order:2;max-width:none;margin:0 0 10px;padding:7px 9px}.guide h2,.keys{display:none}.gesture-grid{grid-template-columns:repeat(4,1fr);gap:2px}.action{padding:4px 2px;gap:2px;justify-content:center}.action-icon{width:17px}.action b{font-size:11px}.action small{font-size:9px}#preview{bottom:7px;width:65px}footer{grid-template-columns:1fr auto;gap:6px 8px;padding:8px 9px;margin-bottom:max(9px,env(safe-area-inset-bottom))}.dock-title{font-size:12px}#count{display:inline;margin-left:8px}.dock-actions{grid-column:2;grid-row:1}.thumbs{grid-column:1/-1;min-height:39px}.thumb,.photo,.placeholder{width:32px;height:32px}.thumb,.placeholder{flex-basis:32px}.toast{bottom:122px}}
+@media(max-width:720px){.shell{grid-template-rows:auto auto auto;min-height:100svh}.vignette{background:linear-gradient(0deg,#060f10,transparent 65%,#050f10a3)}header{min-height:57px}.brand-sub{display:none}.brand-name{font-size:15px}main{display:flex;flex-direction:column;align-items:stretch}.intro{display:contents}.lede{display:none}.stage{height:clamp(300px,53svh,520px);order:1}.state{top:6px;font-size:9px}.prompt{bottom:8px}#scene{inset:0 -20px}.guide{order:2;max-width:none;margin:0 0 10px;padding:7px 9px}.guide h2,.keys{display:none}.gesture-grid{grid-template-columns:repeat(4,1fr);gap:2px}.action{padding:4px 2px;gap:2px;justify-content:center}.action-icon{width:17px}.action b{font-size:11px}.action small{font-size:9px}#preview{bottom:7px;width:65px}footer{grid-template-columns:1fr auto;gap:6px 8px;padding:8px 9px;margin-bottom:max(9px,env(safe-area-inset-bottom))}.dock-title{font-size:12px}#count{display:inline;margin-left:8px}.dock-actions{grid-column:2;grid-row:1}.thumbs{grid-column:1/-1;min-height:39px}.thumb,.photo,.placeholder{width:32px;height:32px}.thumb,.placeholder{flex-basis:32px}.toast{bottom:122px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important}}
 
 /* The scene uses a warmer accent than the surrounding night sky. */
@@ -100,12 +96,9 @@ header{min-height:0;border-color:#e3c48829}
 .vignette{background:linear-gradient(90deg,#060b0de3 0%,#0a1216a6 33%,transparent 70%),linear-gradient(0deg,#080f11 0%,transparent 27%,transparent 85%,#070e1190)}
 main{width:100%;max-width:1540px;margin:0 auto;padding:18px 0;gap:clamp(22px,4vw,62px);grid-template-columns:minmax(270px,.73fr) minmax(0,2fr)}
 .intro{max-width:415px;transform:none;padding:14px 0}
-.eyebrow{font-size:10px;letter-spacing:.36em;color:#e2bd79}
-.eyebrow::before{width:30px;background:linear-gradient(90deg,#c9a363,#c9a36333)}
-h1{margin:18px 0 15px;white-space:normal;line-height:1.06;font-size:clamp(55px,6vw,96px);letter-spacing:.045em;color:#fff1dc;text-shadow:0 2px 38px #d4ad6323}
+h1{margin:0 0 24px;font:500 clamp(59px,5vw,85px)/.98 'Cormorant Garamond',Georgia,'Times New Roman',serif;letter-spacing:-.035em;color:#fff2db;text-shadow:0 2px 38px #d4ad6323}
 h1 span{display:block}
-h1 span+span{color:#eece97}
-.subtitle{font-size:14px;letter-spacing:.25em;margin-bottom:12px;color:#d3b880}
+h1 span+span{font-style:italic;color:#f1ce8d}
 .lede{color:#bec6b7;letter-spacing:.04em}
 .guide{padding:15px 0 0;margin:29px 0 0;max-width:330px;border:0;border-radius:0;border-top:1px solid var(--edge);background:none;backdrop-filter:none}
 .guide h2{font-size:11px;color:#d9cba9;margin:0 0 10px}
@@ -131,7 +124,7 @@ dialog{padding:12px;border-radius:15px;background:#12201cec}
 .toast{background:#19261f;border-radius:30px}
 @media(min-width:721px) and (max-height:760px){
   .shell{grid-template-rows:63px minmax(478px,1fr) auto}
-  h1{font-size:clamp(51px,5.4vw,78px)}
+  h1{font-size:clamp(51px,5vw,76px)}
   main{padding:12px 0}
 }
 @media(max-width:720px){
@@ -141,10 +134,8 @@ dialog{padding:12px;border-radius:15px;background:#12201cec}
   .brand-name{font-size:17px}
   .camera{min-height:36px;padding:6px 11px}
   main{gap:0;padding:0;flex:1}
-  .eyebrow{margin-top:20px;font-size:9px}
-  h1{margin:7px 0 0;font-size:clamp(33px,10vw,50px);letter-spacing:.07em}
+  h1{margin:20px 0 12px;font-size:clamp(32px,10.3vw,52px);line-height:1.15;text-align:center;white-space:nowrap}
   h1 span{display:inline}
-  .subtitle{font-size:10px;margin:7px 0 14px;letter-spacing:.2em}
   .stage{height:clamp(286px,49svh,505px);max-height:550px;flex:1 0 auto;border-radius:14px}
   .state{top:10px;right:10px;font-size:10px}
   .prompt{bottom:6px;padding:3px 8px;font-size:10px}
@@ -196,8 +187,6 @@ body.scene-expanded{overflow:hidden}
 .stage::after{display:none}
 .stage:not(.is-fullscreen) #scene{inset:0 -2vw;border-radius:0}
 .guide{border-color:#efd9ac4d}
-.eyebrow{font-size:11px}
-.subtitle{letter-spacing:.22em;color:#ebcc94}
 .action{border-color:#e1d8ad2e;background:#081b20aa}
 .action small{font-size:11px;color:#b7cfc9}
 .action:hover,.action[aria-pressed="true"]{background:#52665659;border-color:#dec48c77}
@@ -245,9 +234,7 @@ footer{background:linear-gradient(110deg,#142b2dd9,#0b1922dd);border-color:#e3c3
 </header>
 <main>
 <div class="intro">
-<div class="eyebrow">Christmas Eve</div>
-<h1><span>星夜</span><span>圣诞树</span></h1>
-<p class="subtitle" lang="en">O Christmas Tree</p>
+<h1 lang="en"><span>Starlit</span> <span>Christmas</span></h1>
 <p class="lede">让回忆挂满枝头，点亮这一夜的星光。</p>
 <section class="guide" aria-label="操作指南">
 <h2>手势与操作</h2>
