@@ -1915,29 +1915,38 @@ function withModelDeadline(signal,milliseconds,operation){
   const step=new AbortController();
   const cancel=()=>step.abort(signal.reason);
   signal.addEventListener('abort',cancel,{once:true});
-  const timer=setTimeout(()=>step.abort(new DOMException('Hand model initialization timed out','TimeoutError')),milliseconds);
+  let timer;
+  const refresh=()=>{
+    clearTimeout(timer);
+    if(!step.signal.aborted){
+      timer=setTimeout(()=>step.abort(new DOMException('Hand model initialization timed out','TimeoutError')),milliseconds);
+    }
+  };
+  refresh();
   const interrupted=new Promise((_,reject)=>{
     step.signal.addEventListener('abort',()=>reject(step.signal.reason),{once:true});
   });
-  return Promise.race([interrupted,Promise.resolve().then(()=>operation(step.signal))])
+  return Promise.race([interrupted,Promise.resolve().then(()=>operation(step.signal,refresh))])
     .finally(()=>{
       clearTimeout(timer);
       signal.removeEventListener('abort',cancel);
+      step.abort();
     });
 }
 const handMirror='https://yyc945-web.github.io/christmas-tree/assets/hand-tracking';
 const trackingAssets=[
-  {base:handMirror,model:handMirror+'/hand_landmarker.task'},
-  {base:'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21',
-   model:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'}
+  handMirror,
+  'https://unpkg.com/@mediapipe/tasks-vision@0.10.21',
+  'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21'
 ];
+const officialModel='https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 let latestLoadStep='';
 function handLoadStep(message){
   latestLoadStep=message;
   showHandStatus(message);
 }
-async function fetchHandAsset(url,signal,onProgress){
-  const response=await fetch(url,{signal});
+async function fetchHandAsset(url,signal,onProgress,cache='force-cache'){
+  const response=await fetch(url,{signal,cache});
   if(!response.ok)throw new Error('HTTP '+response.status);
   if(!response.body?.getReader)return new Uint8Array(await response.arrayBuffer());
   const reader=response.body.getReader();
@@ -1994,60 +2003,101 @@ const partManifest={
     ]
   }
 };
+async function digestHex(bytes){
+  const digest=await crypto.subtle.digest('SHA-256',bytes);
+  return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+}
+const partialDownloads=new Map();
 async function loadPackedAsset(name,step,onProgress){
   const info=partManifest[name];
   const buffers=new Array(info.parts.length);
-  let next=0,completed=0;
+  const received=info.parts.map(()=>0);
+  let next=0;
   async function fetchNext(){
     while(next<info.parts.length){
+      if(step.aborted)throw step.reason;
       const index=next++;
-      const url=handMirror+'/parts/'+info.parts[index];
-      let bytes;
-      for(let retry=0;retry<2;retry++){
+      const filename=info.parts[index];
+      const url=handMirror+'/parts/'+filename;
+      const report=amount=>{
+        received[index]=amount;
+        const total=received.reduce((sum,n)=>sum+n,0);
+        onProgress(Math.round(info.size*total/info.packed));
+      };
+      let bytes=partialDownloads.get(filename);
+      for(let retry=0;!bytes&&retry<2;retry++){
         try{
-          bytes=await withModelDeadline(step,9000,async signal=>{
-            const response=await fetch(url,{signal,cache:retry?'reload':'force-cache'});
-            if(!response.ok)throw Error('HTTP '+response.status);
-            return response.arrayBuffer();
-          });
-          break;
+          const part=await withModelDeadline(step,12000,signal=>
+            fetchHandAsset(url,signal,report,retry?'reload':'force-cache'));
+          const hash=await digestHex(part);
+          if(!filename.endsWith('-'+hash.slice(0,12)+'.bin'))throw Error('Invalid hand tracking part');
+          bytes=part;
+          partialDownloads.set(filename,bytes);
         }catch(error){
-          if(step.aborted||retry)throw error;
+          if(step.aborted||retry||error.name==='TimeoutError')throw error;
         }
       }
       buffers[index]=bytes;
-      completed+=bytes.byteLength;
-      onProgress(Math.round(info.size*completed/info.packed));
+      report(bytes.byteLength);
     }
   }
   await Promise.all([fetchNext(),fetchNext()]);
   const unpack=new Blob(buffers).stream().pipeThrough(new DecompressionStream('gzip'));
-  const bytes=new Uint8Array(await new Response(unpack).arrayBuffer());
-  const digest=await crypto.subtle.digest('SHA-256',bytes);
-  const hex=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
-  if(hex!==info.hash)throw Error('Invalid hand recognition file');
-  return bytes;
+  return new Uint8Array(await new Response(unpack).arrayBuffer());
 }
-async function readTrackingFile(name,url,signal,report){
-  if(url.startsWith(handMirror)&&typeof DecompressionStream==='function'&&globalThis.crypto?.subtle){
-    try{
-      return await loadPackedAsset(name,signal,report);
-    }catch(error){
-      if(signal.aborted)throw error;
+async function readTrackingFile(name,signal,report){
+  const info=partManifest[name];
+  const key=handMirror+'/verified/'+info.hash;
+  const cache=await window.caches?.open('christmas-hand-v1').catch(()=>null);
+  const valid=async bytes=>bytes.length===info.size&&await digestHex(bytes)===info.hash;
+  const cached=await cache?.match(key).catch(()=>null);
+  if(cached){
+    const data=await cached.arrayBuffer().catch(()=>null);
+    if(data&&await valid(new Uint8Array(data))){
+      report(info.size);
+      return new Uint8Array(data);
     }
   }
-  return fetchHandAsset(url,signal,report);
+  const suffix=name==='compat'?'/wasm/vision_wasm_nosimd_internal.wasm':'/wasm/vision_wasm_internal.wasm';
+  const urls=name==='model'?[officialModel,handMirror+'/hand_landmarker.task']:
+    [trackingAssets[1]+suffix,trackingAssets[2]+suffix,handMirror+suffix];
+  // Each file can switch hosts independently. A slow model should never force a second WASM download.
+  const attempts=urls.map(url=>(step,progress)=>fetchHandAsset(url,step,progress));
+  if(typeof DecompressionStream==='function'){
+    attempts.unshift((step,progress)=>loadPackedAsset(name,step,progress));
+  }
+  let failure;
+  for(const [i,download] of attempts.entries()){
+    if(signal.aborted)throw signal.reason;
+    if(i)report(0,true);
+    try{
+      // Keep a slow stream alive while it delivers data, including during Safari's decompression.
+      const bytes=await withModelDeadline(signal,18000,(step,refresh)=>download(step,amount=>{
+        if(step.aborted)return;
+        refresh();
+        report(amount);
+      }));
+      if(!await valid(bytes))throw Error('Invalid hand recognition file');
+      if(signal.aborted)throw signal.reason;
+      report(info.size);
+      cache?.put(key,new Response(bytes)).catch(()=>{});
+      for(const part of info.parts)partialDownloads.delete(part);
+      return bytes;
+    }catch(error){
+      failure=error;
+    }
+  }
+  throw failure;
 }
 async function loadHandTracker(signal){
-  return withModelDeadline(signal,60000,async total=>{
+  return withModelDeadline(signal,240000,async total=>{
     let failure;
     let modelBytes=null;
-    for(const [sourceIndex,source] of trackingAssets.entries()){
+    for(const [sourceIndex,base] of trackingAssets.entries()){
       if(total.aborted)throw total.reason;
-      const {base,model}=source;
       try{
         handLoadStep(sourceIndex?'切换备用下载地址':'正在准备手势识别');
-        const vision=await withModelDeadline(total,9000,()=>import(base+'/vision_bundle.mjs'));
+        const vision=await withModelDeadline(total,15000,()=>import(base+'/vision_bundle.mjs'));
         const files=await withModelDeadline(total,2500,()=>vision.FilesetResolver.forVisionTasks(base+'/wasm'));
         const fallback={wasmLoaderPath:base+'/wasm/vision_wasm_nosimd_internal.js',
                         wasmBinaryPath:base+'/wasm/vision_wasm_nosimd_internal.wasm'};
@@ -2056,23 +2106,22 @@ async function loadHandTracker(signal){
           if(total.aborted)throw total.reason;
           try{
             const progress=[modelBytes?.byteLength||0,0];
-            const update=(step,i,amount)=>{
+            let label=index?'兼容模式':'正在准备手势识别';
+            const update=(step,i,amount,switched)=>{
               if(step.aborted)return;
+              if(switched)label='备用地址下载中';
               progress[i]=amount;
               const runtimeSize=runtime.wasmBinaryPath.includes('nosimd')?partManifest.compat.size:partManifest.simd.size;
               const percent=Math.floor(100*(progress[0]+progress[1])/(partManifest.model.size+runtimeSize));
-              handLoadStep((index?'兼容模式':'正在准备手势识别')+' · '+Math.min(100,percent)+'%');
+              handLoadStep(label+' · '+Math.min(100,percent)+'%');
             };
-            const [weights,wasm]=await withModelDeadline(total,23000,step=>Promise.all([
-              modelBytes||readTrackingFile('model',model,step,n=>update(step,0,n)),
-              readTrackingFile(runtime.wasmBinaryPath.includes('nosimd')?'compat':'simd',runtime.wasmBinaryPath,step,n=>update(step,1,n))
+            const [weights,wasm]=await withModelDeadline(total,210000,step=>Promise.all([
+              modelBytes||readTrackingFile('model',step,(n,switched)=>update(step,0,n,switched)),
+              readTrackingFile(runtime.wasmBinaryPath.includes('nosimd')?'compat':'simd',step,(n,switched)=>update(step,1,n,switched))
             ]));
-            if(weights.length<7500000||wasm.length<9000000||wasm[0]!==0||wasm[1]!==97){
-              throw new Error('Incomplete hand tracking files');
-            }
             modelBytes=weights;
             handLoadStep(index?'正在启动兼容模式':'正在启动手势识别');
-            return await withModelDeadline(total,11000,async step=>{
+            return await withModelDeadline(total,20000,async step=>{
               // Feed the downloaded bytes to the pinned Emscripten loader. Safari can then
               // initialize WebAssembly without a second download or streaming compilation.
               const runtimeOptions={wasmBinary:wasm};
