@@ -74,7 +74,7 @@ footer{position:relative;z-index:2;margin:0 clamp(20px,4.15vw,72px) max(18px,env
 .toast{position:fixed;bottom:110px;left:50%;transform:translateX(-50%);z-index:9;max-width:calc(100% - 32px);padding:9px 16px;border:1px solid #e4c57a66;border-radius:30px;background:#172820;color:#fbe9ba;box-shadow:0 8px 30px #0006;text-align:center;pointer-events:none}
 .drop{position:fixed;inset:14px;z-index:8;border:1px dashed #f5d188;border-radius:20px;display:grid;place-items:center;background:#071612c9;color:#ffe7b0;font-size:22px;pointer-events:none}
 dialog{color:var(--paper);width:min(660px,calc(100% - 34px));max-height:90dvh;margin:auto;padding:13px;border:1px solid #e3c68570;border-radius:18px;background:#10201be8;box-shadow:0 0 60px #dab76725,0 20px 100px #000b;backdrop-filter:blur(7px);overflow:visible}
-dialog::backdrop{background:#030b09a8}
+dialog::backdrop{background:#03091472}
 .viewer-frame{display:grid;grid-template-rows:minmax(0,1fr);place-items:center;height:min(64dvh,480px);position:relative;overflow:hidden;border-radius:11px;background:#07110e;touch-action:pan-y}
 .viewer-frame img{width:100%;height:100%;object-fit:contain;user-select:none;-webkit-user-drag:none;min-height:0}
 .viewer-controls{display:flex;align-items:center;justify-content:center;gap:14px;margin-top:10px}
@@ -223,9 +223,12 @@ footer{background:linear-gradient(110deg,#142b2dd9,#0b1922dd);border-color:#e3c3
 @media(prefers-reduced-motion:no-preference){
   .intro{animation:appear .82s ease-out both}
   footer{animation:appear .72s .12s ease-out both}
-  dialog[open]{animation:photo-in .25s ease-out both}
+  dialog[open]{animation:photo-in .48s cubic-bezier(.19,.78,.24,1) both}
   @keyframes appear{from{opacity:0;transform:translateY(9px)}to{opacity:1;transform:translateY(0)}}
-  @keyframes photo-in{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:scale(1)}}
+  @keyframes photo-in{
+    from{opacity:.35;transform:translate(var(--from-x),var(--from-y)) scale(var(--from-scale)) rotate(-3deg)}
+    to{opacity:1;transform:none}
+  }
 }
 </style>
 </head>
@@ -513,6 +516,7 @@ function resize() {
   trailsReady=false;
   ink.setTransform(dpr,0,0,dpr,0,0);
   if(three)three.resize();
+  layoutOrnaments();
   paintSky();
 
 }
@@ -578,8 +582,12 @@ const treeOrnaments=ornamentKinds.map((kind,i)=>{
     sz:-.78+Math.sin(i*2.17)*1.95
   };
 });
+function sceneUnit(k){
+  return Math.min(h*(mobile.matches?.121:.124),w*.184)*mix(1,mobile.matches?.80:.91,k);
+}
 function layoutOrnaments() {
   const n=photos.length;
+  const extent=Math.min(4.55,w/sceneUnit(1)*.37);
   for(let i=0;i<n;i++){
     const o=photoOrnaments[i];
     const u=n===1?.37:i/(n-1);
@@ -588,14 +596,14 @@ function layoutOrnaments() {
     const radius=(3-o.y)*.39+.14;
     o.x=Math.cos(angle)*radius;
     o.z=Math.sin(angle)*radius;
-    const cols=mobile.matches?3:4, row=Math.floor(i/cols), rowCount=Math.ceil(n/cols);
-    const inRow=Math.min(cols,n-row*cols);
-    o.sx=((i%cols)-(inRow-1)/2)*1.57+.14*Math.sin(o.phase);
-    o.sy=((rowCount-1)/2-row)*1.48+.25*Math.cos(o.phase);
-    o.sz=1.1+Math.sin(o.phase)*.66;
+    // Golden-angle orbits around the same vertical axis as the stars.
+    const latitude=(2*i+1-n)/n;
+    const orbit=extent*Math.sqrt(1-.73*latitude*latitude);
+    o.sx=Math.cos(angle)*orbit;
+    o.sy=latitude*2.85+.16*Math.sin(o.phase);
+    o.sz=Math.sin(angle)*orbit;
   }
 }
-layoutOrnaments();
 
 function position(o,t,k,out) {
   const twist = Math.sin(k*Math.PI)*(1.28+.46*Math.sin(o.phase)) + impulse*.14;
@@ -848,6 +856,16 @@ function drawBell(bell,pos,p,t) {
 function ornamentRadius(p) {
   return p.r*mix(.225,.35,spread);
 }
+function fitPhotoAxis(value,span,radius){
+  // Ease the outer part of the projected orbit into the available space at steep tilts.
+  const center=span*.5;
+  const room=Math.max(1,center-radius-5);
+  const offset=value-center;
+  const excess=Math.abs(offset)-room*.76;
+  if(excess<=0)return value;
+  const eased=room*.24*Math.tanh(excess/(room*.24));
+  return value-Math.sign(offset)*(excess-eased)*spread;
+}
 function ornamentTexture(paint) {
   const texture=document.createElement('canvas');
   texture.width=texture.height=256;
@@ -1092,8 +1110,11 @@ function drawHanger(x,y,radius,sway) {
   ink.moveTo(x,top);ink.quadraticCurveTo(x+sway*radius*.38,top-length*.52,x+sway*radius*.68,top-length);
   ink.stroke();
 }
-function drawPhotoOrnament(p,index,isSelected) {
+function drawPhotoOrnament(p,index,isSelected,t) {
   const {x,y}=p,r=ornamentRadius(p),im=photos[index].image;
+  const front=clamp((p.r/unit-.68)*1.15,0,1);
+  const phase=photoOrnaments[index].phase+angle+t*.63;
+  if(spread>.01)glow(ink,x,y,r*2.18,'255,185,77',spread*(.24+.32*front));
   if(isSelected)glow(ink,x,y,r*2.6,'255,215,127',.38);
   drawHanger(x,y,r,.07);
   ink.save();
@@ -1102,6 +1123,17 @@ function drawPhotoOrnament(p,index,isSelected) {
   ink.drawImage(im,(im.naturalWidth-s)/2,(im.naturalHeight-s)/2,s,s,x-r,y-r,r*2,r*2);
   ink.restore();
   for(const texture of [photoFinish,photoRim])ink.drawImage(texture,x-r*(128/76),y-r*(141/76),r*(256/76),r*(256/76));
+  if(spread>.01){
+    ink.save();
+    ink.globalCompositeOperation='lighter';
+    ink.globalAlpha=spread*(.55+.38*front);
+    ink.strokeStyle='#ffb448';
+    ink.lineWidth=Math.max(1,r*.058);
+    circle(ink,x,y,r*.98);ink.stroke();
+    const arc=phase*.72;
+    starGlint(x+Math.cos(arc)*r*.98,y+Math.sin(arc)*r*.98,r*.36,spread*(.5+.4*Math.sin(phase*3)));
+    ink.restore();
+  }
 }
 function drawTreeOrnament(o,p,z,t) {
   const {x,y}=p,r=p.r*o.size*mix(1,1.18,spread);
@@ -1137,7 +1169,7 @@ function pick(x,y,nearest=false) {
   for(const hit of hits){
     const d=Math.hypot(x-hit.x,y-hit.y);
     if(!nearest && d>hit.r+8) continue;
-    const rank=nearest?d:-hit.z;
+    const rank=nearest?d:(d<=hit.r?-hit.z:distance+d-hit.r);
     if(rank<score){score=rank;best=hit;}
   }
   return best;
@@ -1263,10 +1295,11 @@ function drawFairyLights(t){
     const front=clamp(.48+pos.z*.52/(1.1-u),.08,1);
     const pulse=(.5+.5*Math.cos(t*2.05-u*TAU*3))**6;
     const visibility=mix(.25+.75*front,.84,spread);
-    const radius=p.r*(.115+.106*pulse+(i%4===0?.143:0));
-    ink.globalAlpha=visibility*(.46+.23*pulse)*(1-.41*spread);
+    const radius=p.r*(.115+.106*pulse+(i%4===0?.143:0))*(1+spread*.61);
+    ink.globalAlpha=visibility*(.46+.23*pulse);
     ink.drawImage(fairyLamp,p.x-radius,p.y-radius,radius*2,radius*2);
     if(i%11===0)starGlint(p.x,p.y,radius*.52,visibility*(.22+.7*pulse));
+    else if(i%3===0&&spread>.01)starGlint(p.x,p.y,radius*.31,spread*(.32+.58*pulse));
   }
   ink.restore();
 }
@@ -1359,7 +1392,7 @@ function frame(ms) {
   if(!drag&&!cameraAim&&!reduced.matches&&!$('viewer').open)targetAngle+=dt*.086;
   angle=mix(angle,targetAngle,1-Math.exp(-dt*8));
   tilt=mix(tilt,targetTilt,1-Math.exp(-dt*8));
-  unit=Math.min(h*(mobile.matches?.121:.124),w*.184)*mix(1,mobile.matches?.80:.91,spread);
+  unit=sceneUnit(spread);
   ink.clearRect(0,0,w,h);
   renderSky(t);
   drawFloor();
@@ -1402,14 +1435,12 @@ function frame(ms) {
   for(let i=0;i<photos.length;i++){
     const o=photoOrnaments[i];
     const pos=position(o,t,spread,{});
-    const wall=spread**4;
-    const widthScale=Math.min(1,(w/unit-1.05)/(mobile.matches?3.55:5.35));
-    pos.x=mix(pos.x,(o.sx+.09*Math.sin(t*.72+o.phase))*widthScale,wall);
-    pos.y=mix(pos.y,o.sy+.09*Math.cos(t*.66+o.phase),wall);
-    pos.z=mix(pos.z,.55+o.sz*.25,wall);
     const p=project(pos,{});
+    const r=ornamentRadius(p);
+    p.x=fitPhotoAxis(p.x,w,r);
+    p.y=fitPhotoAxis(p.y,h,r);
     decor.push({i,z:pos.z,p});
-    hits.push({i,x:p.x,y:p.y,z:pos.z,r:ornamentRadius(p)});
+    hits.push({i,x:p.x,y:p.y,z:pos.z,r});
   }
   const pointed=cameraAim&&!$('viewer').open?pickPointedPhoto(cameraAim):null;
   decor.sort((a,b)=>Number(a.i!==undefined)-Number(b.i!==undefined)||a.z-b.z);
@@ -1417,7 +1448,7 @@ function frame(ms) {
     if(d.gift)drawGift(d.gift,d.pos,d.p,t);
     else if(d.bell)drawBell(d.bell,d.pos,d.p,t);
     else if(d.ornament)drawTreeOrnament(d.ornament,d.p,d.z,t);
-    else drawPhotoOrnament(d.p,d.i,pointed?.i===d.i);
+    else drawPhotoOrnament(d.p,d.i,pointed?.i===d.i,t);
   }
   const apex=project(position(tip,t,spread,{}),{});
   drawTip(apex,t);
@@ -1638,7 +1669,13 @@ function openPhoto(index) {
   viewIndex=clamp(index,0,photos.length-1);
   setMode(1);
   showPhoto();
-  if(!viewer.open)viewer.showModal();
+  if(viewer.open)return;
+  const hit=hits.find(item=>item.i===viewIndex);
+  const bounds=scene.getBoundingClientRect();
+  viewer.style.setProperty('--from-x',(hit?bounds.left+hit.x-innerWidth/2:0)+'px');
+  viewer.style.setProperty('--from-y',(hit?bounds.top+hit.y-innerHeight/2:0)+'px');
+  viewer.style.setProperty('--from-scale',hit?clamp(2*hit.r/Math.min(innerWidth,660),.07,.32):.88);
+  viewer.showModal();
 }
 function changePhoto(delta) {
   if(photos.length<2)return;
@@ -1910,19 +1947,19 @@ async function playCameraPreview(input){
     clearTimeout(timeout);
   }
 }
-function withModelDeadline(signal,milliseconds,operation){
+function withModelDeadline(signal,milliseconds,operation,initialWait=milliseconds){
   if(signal.aborted)return Promise.reject(signal.reason);
   const step=new AbortController();
   const cancel=()=>step.abort(signal.reason);
   signal.addEventListener('abort',cancel,{once:true});
   let timer;
-  const refresh=()=>{
+  const refresh=(delay=milliseconds)=>{
     clearTimeout(timer);
     if(!step.signal.aborted){
-      timer=setTimeout(()=>step.abort(new DOMException('Hand model initialization timed out','TimeoutError')),milliseconds);
+      timer=setTimeout(()=>step.abort(new DOMException('Hand model initialization timed out','TimeoutError')),delay);
     }
   };
-  refresh();
+  refresh(initialWait);
   const interrupted=new Promise((_,reject)=>{
     step.signal.addEventListener('abort',()=>reject(step.signal.reason),{once:true});
   });
@@ -1940,6 +1977,7 @@ const trackingAssets=[
   'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21'
 ];
 const officialModel='https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+const wasmMirror='https://registry.npmmirror.com/@mediapipe/tasks-vision/0.10.21/files';
 let latestLoadStep='';
 function handLoadStep(message){
   latestLoadStep=message;
@@ -2060,11 +2098,11 @@ async function readTrackingFile(name,signal,report){
   }
   const suffix=name==='compat'?'/wasm/vision_wasm_nosimd_internal.wasm':'/wasm/vision_wasm_internal.wasm';
   const urls=name==='model'?[officialModel,handMirror+'/hand_landmarker.task']:
-    [trackingAssets[1]+suffix,trackingAssets[2]+suffix,handMirror+suffix];
+    [wasmMirror+suffix,...trackingAssets.slice(1).map(base=>base+suffix),handMirror+suffix];
   // Each file can switch hosts independently. A slow model should never force a second WASM download.
   const attempts=urls.map(url=>(step,progress)=>fetchHandAsset(url,step,progress));
   if(typeof DecompressionStream==='function'){
-    attempts.unshift((step,progress)=>loadPackedAsset(name,step,progress));
+    attempts.splice(1,0,(step,progress)=>loadPackedAsset(name,step,progress));
   }
   let failure;
   for(const [i,download] of attempts.entries()){
@@ -2076,7 +2114,7 @@ async function readTrackingFile(name,signal,report){
         if(step.aborted)return;
         refresh();
         report(amount);
-      }));
+      }),i===0?3800:10000);
       if(!await valid(bytes))throw Error('Invalid hand recognition file');
       if(signal.aborted)throw signal.reason;
       report(info.size);
@@ -2453,7 +2491,7 @@ function handleHand(points,now){
 }
 
 window.addEventListener('pagehide',stopCamera);
-mobile.addEventListener('change',()=>{layoutOrnaments();resize();});
+mobile.addEventListener('change',resize);
 drawThumbs();
 resize();
 requestAnimationFrame(frame);
